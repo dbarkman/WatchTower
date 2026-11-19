@@ -1,0 +1,10 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=""
+# Dependency vulnerability scan (pip-audit + npm audit) over every project under
+# /var/www/html. Weekly, as apache - it only needs to read the project dirs.
+# wt-stamp records success so the job_stamps check notices if it starts failing.
+17 3 * * 1 apache cd /var/www/html/WatchTower && /usr/local/bin/wt-stamp dep-audit /var/www/html/WatchTower/.venv/bin/python -m watchtower.dep_audit_scan >> logs/dep_audit.log 2>&1
+# lynis hardening audit. Needs root. nice'd + ionice'd because it is CPU-bound
+# and must not compete with TLS handshakes or app traffic on a small box.
+41 3 * * 1 root /usr/bin/nice -n 19 /usr/bin/ionice -c3 /usr/local/bin/wt-stamp lynis /usr/bin/lynis audit system --quiet --no-colors >> /var/log/lynis-cron.log 2>&1

@@ -1,0 +1,10 @@
+# Nightly MariaDB backups (scripts/mariadb-backup, installed to /usr/local/sbin).
+#
+# 08:20 UTC (1:20 AM Phoenix): after the quiet hours have started and well
+# before WatchTower's 12:00 UTC report, so a failure has landed in the log by
+# the time anything looks at the box. The report's job_stamps check reads
+# /var/backups/mariadb/.last-success.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=""
+20 8 * * * root /usr/local/sbin/mariadb-backup

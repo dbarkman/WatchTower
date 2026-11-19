@@ -1,0 +1,57 @@
+#!/bin/bash
+# Copies this server's encrypted MariaDB dumps to the other fleet server, so
+# losing one server does not lose its backups. Installed to
+# /usr/local/sbin/backup-offsite and run from /etc/cron.d/backup-offsite.
+#
+# Settings come from /etc/mariadb-backup.conf:
+#   OFFSITE_HOST="1.2.3.4"   the peer server
+#   OFFSITE_DAYS=7           daily dumps kept on the peer (local keeps KEEP_DAILY)
+#   WEEKLY="bigdb"           its single copy is always sent, whatever its age
+#
+# The peer holds only ciphertext; it never has this server's
+# /etc/mariadb-backup.key, so it cannot read what it stores.
+#
+# The peer's side: user `backupsync`, whose authorized_keys entry for this
+# server's key is locked by rrsync to one write-only directory
+# (see deploy/README.md). This key cannot open a shell or read anything back.
+#
+# Retention on the peer is enforced from here: everything outside the window
+# is excluded, and --delete-excluded removes it on the peer.
+set -uo pipefail
+
+CONF=/etc/mariadb-backup.conf
+ROOT=/var/backups/mariadb
+SSH_KEY=/root/.ssh/backup-offsite
+KNOWN_HOSTS=/root/.ssh/backup-offsite.known_hosts
+LOG=/var/log/mariadb-backup.log
+
+log() { echo "$(date -Is) offsite: $*" >> "$LOG"; }
+die() { log "FAILED: $*"; echo "backup-offsite FAILED: $*" >&2; exit 1; }
+
+OFFSITE_HOST=""
+OFFSITE_DAYS=7
+WEEKLY=""
+[[ -r $CONF ]] || die "no config at $CONF"
+# shellcheck source=/dev/null
+. "$CONF"
+[[ -n $OFFSITE_HOST ]] || die "OFFSITE_HOST not set in $CONF"
+[[ -r $SSH_KEY ]] || die "no ssh key at $SSH_KEY"
+[[ -d $ROOT ]] || die "no backups at $ROOT"
+
+# Filter order matters: rsync uses the first rule that matches.
+filters=(--include=/.last-success)
+for ((i = 0; i < OFFSITE_DAYS; i++)); do
+    d=$(date -d "-$i day" +%F)
+    filters+=(--include="/$d/" --include="/$d/*.sql.gz.enc")
+done
+for db in $WEEKLY; do
+    filters+=(--include="/*/" --include="/*/$db.sql.gz.enc")
+done
+filters+=(--exclude='*')
+
+if ! rsync -a --delete --delete-excluded --prune-empty-dirs "${filters[@]}" \
+        -e "ssh -i $SSH_KEY -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS" \
+        "$ROOT/" "backupsync@$OFFSITE_HOST:" 2>>"$LOG"; then
+    die "rsync to $OFFSITE_HOST failed"
+fi
+log "copied to $OFFSITE_HOST (${OFFSITE_DAYS} days kept there)"

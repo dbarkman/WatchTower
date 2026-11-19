@@ -1,0 +1,14 @@
+# /etc/mariadb-backup.conf — per-server database list for scripts/mariadb-backup.
+# Install root:root 0600. Sourced by bash, so plain VAR="value" lines only.
+#
+# DAILY:  dumped every night, kept KEEP_DAILY days.
+# WEEKLY: dumped Sundays, exactly ONE copy kept. For large databases whose
+#         history is not worth the disk (re-derivable or archived data).
+DAILY="appdb"
+WEEKLY=""
+KEEP_DAILY=14
+
+# Off-site copy (scripts/backup-offsite): the peer server, and how many days of
+# daily dumps it keeps. WEEKLY copies are always sent.
+OFFSITE_HOST="1.2.3.4"
+OFFSITE_DAYS=7

@@ -1,0 +1,112 @@
+#!/bin/bash
+# Nightly MariaDB backups. Installed to /usr/local/sbin/mariadb-backup and run
+# from /etc/cron.d/mariadb-backup (see deploy/README.md).
+#
+# Which databases to dump is per-server, in /etc/mariadb-backup.conf (root-only):
+#   DAILY="db1 db2"      dumped every night, kept KEEP_DAILY days
+#   WEEKLY="bigdb"       dumped Sundays; exactly ONE copy is ever kept
+#   KEEP_DAILY=14
+# See deploy/mariadb-backup.conf.example.
+#
+# What this protects against: a bad migration, an accidental DELETE, table
+# corruption. It is on the same disk as the database, so it does NOT protect
+# against losing the server; that needs an off-site copy.
+#
+# Dumps are ENCRYPTED with /etc/mariadb-backup.key (one key per server). A
+# plaintext dump in /var/backups would be a full copy of the data for anyone who
+# reaches the disk, and encrypting here means an off-site copy is safe by default.
+#
+# Restore:
+#   openssl enc -d -aes-256-cbc -pbkdf2 -pass file:/etc/mariadb-backup.key \
+#     -in /var/backups/mariadb/<date>/<db>.sql.gz.enc | gunzip | mariadb <db>
+#
+set -uo pipefail
+
+CONF=/etc/mariadb-backup.conf
+KEY=/etc/mariadb-backup.key
+ROOT=/var/backups/mariadb
+LOG=/var/log/mariadb-backup.log
+STAMP=$ROOT/.last-success
+MIN_FREE_MB=4096
+
+log() { echo "$(date -Is) $*" >> "$LOG"; }
+die() { log "FAILED: $*"; echo "mariadb-backup FAILED: $*" >&2; exit 1; }
+
+DAILY=""
+WEEKLY=""
+KEEP_DAILY=14
+[[ -r $CONF ]] || die "no config at $CONF"
+# shellcheck source=/dev/null
+. "$CONF"
+[[ -n "$DAILY$WEEKLY" ]] || die "no databases listed in $CONF"
+
+[[ -r $KEY ]] || die "no key at $KEY"
+
+free_mb=$(df -Pm /var | awk 'NR==2 {print $4}')
+[[ $free_mb -ge $MIN_FREE_MB ]] || die "only ${free_mb}MB free, need ${MIN_FREE_MB}MB"
+
+today=$(date +%F)
+dest=$ROOT/$today
+mkdir -p "$dest" || die "cannot create $dest"
+chmod 700 "$ROOT" "$dest"
+
+# Dump to a .part file, verify it decrypts to a complete dump, then rename.
+# A failed or truncated dump never replaces anything.
+dump_one() {
+    local db=$1 out="$dest/$1.sql.gz.enc" tmp="$dest/.$1.sql.gz.enc.part"
+    if ! mariadb-dump --single-transaction --quick --routines --events \
+            --databases "$db" 2>>"$LOG" \
+         | gzip -6 \
+         | openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:$KEY" -out "$tmp"
+    then
+        rm -f "$tmp"
+        return 1
+    fi
+    if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass "file:$KEY" -in "$tmp" \
+         | gunzip | tail -5 | grep -q "Dump completed"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv -f "$tmp" "$out"
+    chmod 600 "$out"
+    log "ok $db $(stat -c %s "$out") bytes"
+    return 0
+}
+
+failed=0
+
+for db in $DAILY; do
+    dump_one "$db" || { log "ERROR dumping $db"; failed=1; }
+done
+
+# Weekly databases: Sundays only, and only ever one copy kept. The old copy is
+# deleted AFTER the new one has been written and verified, never before, or a
+# failed dump would leave nothing at all.
+if [[ $(date +%u) -eq 7 ]]; then
+    for db in $WEEKLY; do
+        if dump_one "$db"; then
+            find "$ROOT" -mindepth 2 -name "$db.sql.gz.enc" \
+                 ! -path "$dest/*" -delete 2>>"$LOG"
+            log "pruned older $db copies, keeping today's only"
+        else
+            log "ERROR dumping $db"; failed=1
+        fi
+    done
+fi
+
+# Retention. Daily dumps go after KEEP_DAILY days; weekly dumps are exempt
+# (their single copy is managed above), so pruning is per-file.
+keep_args=()
+for db in $WEEKLY; do
+    keep_args+=(! -name "$db.sql.gz.enc")
+done
+find "$ROOT" -mindepth 2 -name '*.sql.gz.enc' -mtime +"$KEEP_DAILY" \
+     "${keep_args[@]}" -delete 2>>"$LOG"
+find "$ROOT" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>>"$LOG"
+
+if [[ $failed -eq 0 ]]; then
+    date -Is > "$STAMP"
+    log "complete: $(du -sh "$ROOT" | cut -f1) total"
+    exit 0
+fi
+die "one or more databases did not back up"

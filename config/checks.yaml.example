@@ -1,0 +1,159 @@
+# WatchTower Health Checks Configuration
+#
+# Copy to checks.yaml and customize for each server.
+# Run: uv run python -m watchtower.report --config config/checks.yaml
+#
+# Omit a check section entirely to skip it.
+
+# Server identity (used in report header)
+server_name: app1
+
+checks:
+  # Disk space — alert when partitions get full
+  disk:
+    partitions: ["/"]
+    warn_pct: 80
+    critical_pct: 90
+
+  # Memory/swap — alert on high swap usage
+  memory:
+    swap_warn_pct: 50
+    swap_critical_pct: 80
+
+  # OOM kills — scan syslog for out-of-memory events
+  oom:
+    log_path: /var/log/messages
+    warn_count: 1       # any OOM kill = warning
+    critical_count: 5   # 5+ in 24h = critical
+
+  # Service status — verify expected services are running
+  services:
+    expected:
+      - httpd
+      - mariadb
+      - fail2ban
+      - firewalld
+
+  # Auth logs — failed SSH attempts
+  auth:
+    log_path: /var/log/secure
+    warn_threshold: 50
+    critical_threshold: 200
+
+  # fail2ban jail status
+  fail2ban: {}
+
+  # SSL certificates — warn before expiry
+  # Certs auto-discovered from /etc/letsencrypt/live/ if not specified
+  ssl:
+    warn_days: 14
+    critical_days: 7
+    # Optionally list specific cert paths:
+    # certs:
+    #   - /etc/letsencrypt/live/example.com/fullchain.pem
+
+  # Process memory — watch specific processes for leaks
+  process_rss:
+    processes:
+      - name: my_daemon.py
+        warn_mb: 500
+        critical_mb: 1000
+
+  # Service liveness — each unit is `systemctl is-active` AND, when a log path
+  # is given, writing its log recently. Catches down and wedged daemons. The
+  # same units feed the /health/liveness endpoint (set WATCHTOWER_LIVENESS_CONFIG
+  # to this file) and the log-only cron:
+  #   python -m watchtower.checks.service_liveness --config config/checks.yaml
+  service_liveness:
+    units:
+      - name: "Queue worker"
+        service: "myapp-worker"
+        log_path: "/var/log/myapp/worker.log"
+        max_log_age_min: 5
+      - name: "Web app"
+        service: "myapp-web"
+
+  # Services running code that has since been patched on disk. Security updates
+  # install daily but a running process keeps its old libraries mapped until it
+  # restarts, so "patched" and "running patched" can be a month apart. Warns only
+  # once the reboot is actually due (warn_days mirrors the uptime check), since
+  # stale services are expected right after any patch. The kernel reboot hint is
+  # deliberately ignored — see the module docstring.
+  needs_restart:
+    warn_days: 25
+    # ignore: [some.service]
+
+  # On-chain wallet balances — alert when running low on gas or capital.
+  # Uses raw JSON-RPC (no web3 dep). Native chain coin if `token` omitted.
+  # Each probe specifies its own RPC and thresholds.
+  wallets:
+    probes:
+      # Polygon native MATIC (gas)
+      - name: "Polygon MATIC"
+        rpc: "https://polygon-bor-rpc.publicnode.com"
+        wallet: "0x..."
+        decimals: 18
+        warn_below: 30
+        critical_below: 5
+      # Polygon USDC.e (working capital)
+      - name: "Polygon USDC.e"
+        rpc: "https://polygon-bor-rpc.publicnode.com"
+        wallet: "0x..."
+        token: "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
+        decimals: 6
+        warn_below: 100
+        critical_below: 50
+      # Base ETH (gas)
+      - name: "Base ETH"
+        rpc: "https://mainnet.base.org"
+        wallet: "0x..."
+        decimals: 18
+        warn_below: 0.0005
+        critical_below: 0.0001
+      # Base USDC (working capital)
+      - name: "Base USDC"
+        rpc: "https://mainnet.base.org"
+        wallet: "0x..."
+        token: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        decimals: 6
+        warn_below: 90
+        critical_below: 50
+
+  # Every scheduled job touches a stamp on success via /usr/local/bin/wt-stamp
+  # (or writes its own); this flags any that are stale or missing.
+  job_stamps:
+    jobs:
+    - name: MariaDB backup
+      path: /var/backups/mariadb/.last-success
+      max_age_hours: 36
+    - name: Off-site backup copy
+      path: /var/www/html/WatchTower/state/stamps/backup-offsite
+      max_age_hours: 36
+    - name: dep-audit scan
+      path: /var/www/html/WatchTower/state/stamps/dep-audit
+      max_age_hours: 192
+    - name: lynis scan
+      path: /var/www/html/WatchTower/state/stamps/lynis
+      max_age_hours: 192
+
+  # CVE-mapped advisories from dnf. Zero is normal (dnf-automatic runs nightly);
+  # an advisory PERSISTING past persist_hours is the real signal.
+  cve_advisories:
+    persist_hours: 48
+
+  # Reads the weekly dep_audit_scan output (pip-audit + npm audit).
+  dep_audit:
+    stale_days: 10
+
+  # Silent unless something is within warn_months of EOL. Distro-packaged
+  # runtimes track the DISTRO's support date, not upstream's.
+  # VERIFY these dates at each review and bump `reviewed`.
+  eol:
+    reviewed: '2026-09-03'
+    warn_months: 6
+    components:
+    - {name: Rocky Linux, version: '9.8', eol: '2032-05-31'}
+    - {name: MariaDB (distro), version: '10.5', eol: '2032-05-31'}
+
+  # Configuration hardening. NOT a vulnerability scanner - alerts on CHANGE.
+  lynis: {}

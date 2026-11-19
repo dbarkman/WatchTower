@@ -1,0 +1,7 @@
+# Copy the encrypted MariaDB dumps to the other fleet server
+# (scripts/backup-offsite). 08:50 UTC, 30 minutes after mariadb-backup.
+# wt-stamp records success for the job_stamps check.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=""
+50 8 * * * root /usr/local/bin/wt-stamp backup-offsite /usr/local/sbin/backup-offsite
