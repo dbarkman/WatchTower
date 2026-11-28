@@ -74,6 +74,8 @@ sudo chmod 600 /var/backups/offsite/.ssh/authorized_keys
 ```
 
 The account is locked (no password), so it is reachable only through that key.
+File trees in `OFFSITE_FILES` land unencrypted in
+`/var/backups/offsite/<sender-name>/files-<name>/`, mirrored nightly.
 Restore from the peer by copying `/var/backups/offsite/<sender-name>/<date>/`
 back with root on the peer, then decrypting with the sender's key (see the
 restore line in `scripts/mariadb-backup`).

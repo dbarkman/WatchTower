@@ -12,3 +12,6 @@ KEEP_DAILY=14
 # daily dumps it keeps. WEEKLY copies are always sent.
 OFFSITE_HOST="1.2.3.4"
 OFFSITE_DAYS=7
+# File trees mirrored to the peer UNENCRYPTED as files-<name>/ (new and changed
+# files only; deletions follow). Space-separated name=/absolute/path pairs.
+OFFSITE_FILES=""
